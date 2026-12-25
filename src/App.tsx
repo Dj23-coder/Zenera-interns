@@ -61,7 +61,7 @@ const FAQS = [
   },
   {
     question: 'How do I send my resume?',
-    answer: 'Upload a PDF file (.pdf). Your WhatsApp message will include the direct PDF link so the owner receives it in PDF format.',
+    answer: 'Upload a PDF file (.pdf, max 4 MB). It is sent in PDF format to Zenera on WhatsApp.',
   },
   {
     question: 'Where can I work?',
@@ -89,7 +89,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#18181B]">
       <header className="bg-dirt-pixel border-t-[24px] border-[#55AA55] px-3 pt-5 text-center text-white" id="home">
-        <div className="bg-stone-pixel stone-frame pixel-shadow mx-auto flex max-w-[1080px] flex-wrap items-center gap-x-7 gap-y-3 px-[18px] py-2.5">
+        <div className="bg-stone-pixel stone-frame pixel-shadow relative mx-auto flex max-w-[1080px] flex-wrap items-center gap-x-7 gap-y-3 px-[18px] py-2.5">
           <div className="font-pixel mr-auto flex items-center gap-2.5 text-[32px] leading-none">
             <BrandLogoIcon />
             <div>
@@ -106,9 +106,20 @@ export default function App() {
               APPLY NOW
             </a>
           </nav>
+
+          <div
+            className="hanging-sign pointer-events-none absolute top-[calc(100%+4px)] right-3 z-10 flex flex-col items-center sm:right-6"
+            aria-label="Limited seats available, Apply soon"
+          >
+            <span className="h-[6px] w-[6px] border border-[#000] bg-[#e0ac2b]" aria-hidden="true" />
+            <span className="-mt-[1px] h-5 w-[2px] bg-[#000] sm:h-7" aria-hidden="true" />
+            <div className="font-pixel max-w-[148px] border-[3px] border-[#000] bg-[#18181B] px-2.5 py-1 text-center text-[15px] leading-[1.1] text-[#FDE047] shadow-[3px_3px_0_#000,inset_2px_2px_0_#e0ac2b55] sm:max-w-[168px] sm:text-[17px]">
+              Limited seats available, Apply soon
+            </div>
+          </div>
         </div>
 
-        <div className="font-pixel mt-8 mb-4 inline-block border-4 border-[#a57c52] bg-[#5C3D2E] px-[18px] py-1 text-[24px]">
+        <div className="font-pixel mt-8 mb-4 inline-block border-4 border-[#a57c52] bg-[#5C3D2E] px-[18px] py-1 text-[24px] max-sm:mt-24">
           SEASON 2026 QUEST • APPLICATIONS OPEN
         </div>
         <h1 className="hero-title">CRAFT YOUR CAREER</h1>

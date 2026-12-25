@@ -1,5 +1,5 @@
 export const WHATSAPP_NUMBER = '919353739983';
-export const MAX_RESUME_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MAX_RESUME_BYTES = 4 * 1024 * 1024; // 4 MB (Vercel serverless-safe)
 
 export interface ApplicationFields {
   name: string;
@@ -75,7 +75,7 @@ export interface ValidationResult {
 
 export function validateApplication(
   fields: ApplicationFields,
-  resume: ResumeFileMeta | null,
+  resume?: ResumeFileMeta | null,
 ): ValidationResult {
   const cleaned = trimFields(fields);
 
@@ -108,22 +108,24 @@ export function validateApplication(
       return { valid: false, error: 'Please enter a valid Portfolio.', field: 'portfolio' };
     }
   }
-  if (!resume) {
-    return { valid: false, error: 'Please upload your resume in PDF format (.pdf).', field: 'resume' };
-  }
-  if (!isValidResumeFile(resume.name, resume.type)) {
-    return {
-      valid: false,
-      error: 'Resume must be a PDF file (.pdf). Please export your resume as PDF and try again.',
-      field: 'resume',
-    };
-  }
-  if (resume.size <= 0 || resume.size > MAX_RESUME_BYTES) {
-    return {
-      valid: false,
-      error: 'Resume PDF must be smaller than 10 MB.',
-      field: 'resume',
-    };
+  if (resume !== undefined) {
+    if (!resume) {
+      return { valid: false, error: 'Please upload your resume in PDF format (.pdf).', field: 'resume' };
+    }
+    if (!isValidResumeFile(resume.name, resume.type)) {
+      return {
+        valid: false,
+        error: 'Resume must be a PDF file (.pdf). Please export your resume as PDF and try again.',
+        field: 'resume',
+      };
+    }
+    if (resume.size <= 0 || resume.size > MAX_RESUME_BYTES) {
+      return {
+        valid: false,
+        error: 'Resume PDF must be smaller than 4 MB.',
+        field: 'resume',
+      };
+    }
   }
 
   return { valid: true };
@@ -140,11 +142,10 @@ function isSafeHttpUrl(url: string): boolean {
 
 export function buildWhatsAppMessage(
   fields: ApplicationFields,
-  resumeName: string,
+  resumeName?: string,
   pdfUrl?: string,
 ): string {
   const cleaned = trimFields(fields);
-  const safeName = sanitizePdfFilename(resumeName);
   const entries: Array<[string, string]> = [
     ['Name', cleaned.name],
     ['Email', cleaned.email],
@@ -159,9 +160,12 @@ export function buildWhatsAppMessage(
     .filter(([, value]) => value.length > 0)
     .map(([key, value]) => `*${key}:* ${value}`);
 
-  const resumeLines = [`*Resume (PDF):* ${safeName}`];
-  if (pdfUrl && isSafeHttpUrl(pdfUrl)) {
-    resumeLines.push(`*Download PDF:* ${pdfUrl}`);
+  const resumeLines: string[] = [];
+  if (resumeName) {
+    resumeLines.push(`*Resume (PDF):* ${sanitizePdfFilename(resumeName)}`);
+    if (pdfUrl && isSafeHttpUrl(pdfUrl)) {
+      resumeLines.push(`*Download PDF:* ${pdfUrl}`);
+    }
   }
 
   return ['*Zenera Internship Application*', '', ...lines, ...resumeLines].join('\n');
@@ -169,7 +173,7 @@ export function buildWhatsAppMessage(
 
 export function buildWhatsAppUrl(
   fields: ApplicationFields,
-  resumeName: string,
+  resumeName?: string,
   pdfUrl?: string,
 ): string {
   const message = buildWhatsAppMessage(fields, resumeName, pdfUrl);

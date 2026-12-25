@@ -180,3 +180,24 @@
     zoom: 0.65;
   }
 }
+
+@keyframes pendulum-swing {
+  0%,
+  100% {
+    transform: rotate(-7deg);
+  }
+  50% {
+    transform: rotate(7deg);
+  }
+}
+
+.hanging-sign {
+  transform-origin: top center;
+  animation: pendulum-swing 3.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hanging-sign {
+    animation: none;
+  }
+}

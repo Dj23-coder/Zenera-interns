@@ -3,7 +3,18 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type Request, type Response } from 'express';
-import { hasPdfHeader, MAX_RESUME_BYTES, sanitizePdfFilename } from './src/utils/application.ts';
+import {
+  hasPdfHeader,
+  MAX_RESUME_BYTES,
+  sanitizePdfFilename,
+  validateApplication,
+} from './src/utils/application.ts';
+import {
+  parseApplicationHeader,
+  sendViaWhatsAppCloudApi,
+  uploadToVercelBlob,
+  validateCloudApiConfig,
+} from './src/utils/resumeDelivery.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
@@ -60,11 +71,121 @@ function resolvePublicOrigin(req: Request): string {
   return `${protocol}://${safeHost}`;
 }
 
+function decodeFilenameHeader(raw: string | undefined): string {
+  const fallback = raw ?? 'resume.pdf';
+  try {
+    return sanitizePdfFilename(decodeURIComponent(fallback));
+  } catch {
+    return sanitizePdfFilename(fallback);
+  }
+}
+
+function savePdfLocally(body: Buffer, safeName: string): { id: string } | null {
+  const id = crypto.randomUUID();
+  const pdfPath = resolveInsideUploads(`${id}.pdf`);
+  const metaPath = resolveInsideUploads(`${id}.json`);
+  if (!pdfPath || !metaPath) return null;
+
+  fs.writeFileSync(pdfPath, body);
+  fs.writeFileSync(
+    metaPath,
+    JSON.stringify({ filename: safeName, size: body.length, uploadedAt: new Date().toISOString() }),
+    'utf8',
+  );
+  return { id };
+}
+
 async function startServer(): Promise<void> {
   ensureUploadsDir();
 
   const app = express();
   app.set('trust proxy', 1);
+
+  app.post(
+    '/api/submit-application',
+    express.raw({ type: 'application/pdf', limit: MAX_RESUME_BYTES }),
+    async (req: Request, res: Response) => {
+      const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+      if (!checkRateLimit(clientIp)) {
+        res.status(429).json({ error: 'Too many submissions. Please try again later.' });
+        return;
+      }
+
+      const body = req.body;
+      if (!Buffer.isBuffer(body) || body.length === 0) {
+        res.status(400).json({ error: 'Resume must be uploaded as a valid PDF file.' });
+        return;
+      }
+      if (body.length > MAX_RESUME_BYTES) {
+        res.status(413).json({ error: 'Resume PDF must be smaller than 4 MB.' });
+        return;
+      }
+      if (!hasPdfHeader(new Uint8Array(body))) {
+        res.status(400).json({ error: 'Uploaded file is not a valid PDF document.' });
+        return;
+      }
+
+      const safeName = decodeFilenameHeader(req.get('x-resume-filename'));
+      const fields = parseApplicationHeader(req.get('x-application-data'));
+      if (!fields) {
+        res.status(400).json({ error: 'Missing or invalid application details.' });
+        return;
+      }
+
+      const validation = validateApplication(fields, {
+        name: safeName,
+        size: body.length,
+        type: 'application/pdf',
+      });
+      if (!validation.valid) {
+        res.status(400).json({ error: validation.error ?? 'Invalid application details.' });
+        return;
+      }
+
+      const cloudConfig = validateCloudApiConfig(process.env);
+      if (cloudConfig) {
+        try {
+          await sendViaWhatsAppCloudApi({
+            pdfBytes: new Uint8Array(body),
+            filename: safeName,
+            fields,
+            ...cloudConfig,
+          });
+          res.status(200).json({ mode: 'whatsapp_sent', filename: safeName });
+          return;
+        } catch (err) {
+          console.error('WhatsApp Cloud API error:', err instanceof Error ? err.message : 'Unknown error');
+        }
+      }
+
+      const blobToken = process.env.BLOB_READ_WRITE_TOKEN?.trim() ?? '';
+      if (blobToken) {
+        try {
+          const pdfUrl = await uploadToVercelBlob({
+            pdfBytes: new Uint8Array(body),
+            filename: safeName,
+            token: blobToken,
+          });
+          res.status(200).json({ mode: 'link', filename: safeName, pdfUrl });
+          return;
+        } catch (err) {
+          console.error('Vercel Blob upload error:', err instanceof Error ? err.message : 'Unknown error');
+        }
+      }
+
+      try {
+        const saved = savePdfLocally(body, safeName);
+        if (!saved) {
+          res.status(500).json({ error: 'Failed to store resume PDF.' });
+          return;
+        }
+        const pdfUrl = `${resolvePublicOrigin(req)}/api/resumes/${saved.id}.pdf`;
+        res.status(200).json({ mode: 'link', id: saved.id, filename: safeName, pdfUrl });
+      } catch {
+        res.status(500).json({ error: 'Failed to save resume PDF.' });
+      }
+    },
+  );
 
   app.post(
     '/api/resumes',
@@ -82,7 +203,7 @@ async function startServer(): Promise<void> {
         return;
       }
       if (body.length > MAX_RESUME_BYTES) {
-        res.status(413).json({ error: 'Resume PDF must be smaller than 10 MB.' });
+        res.status(413).json({ error: 'Resume PDF must be smaller than 4 MB.' });
         return;
       }
       if (!hasPdfHeader(new Uint8Array(body))) {
@@ -90,42 +211,24 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const rawName = req.get('x-resume-filename') ?? 'resume.pdf';
-      let decodedName = 'resume.pdf';
-      try {
-        decodedName = decodeURIComponent(rawName);
-      } catch {
-        decodedName = rawName;
-      }
-      const safeName = sanitizePdfFilename(decodedName);
-      const id = crypto.randomUUID();
-
-      const pdfPath = resolveInsideUploads(`${id}.pdf`);
-      const metaPath = resolveInsideUploads(`${id}.json`);
-      if (!pdfPath || !metaPath) {
-        res.status(500).json({ error: 'Failed to store resume PDF.' });
-        return;
-      }
+      const safeName = decodeFilenameHeader(req.get('x-resume-filename'));
 
       try {
-        fs.writeFileSync(pdfPath, body);
-        fs.writeFileSync(
-          metaPath,
-          JSON.stringify({ filename: safeName, size: body.length, uploadedAt: new Date().toISOString() }),
-          'utf8',
-        );
+        const saved = savePdfLocally(body, safeName);
+        if (!saved) {
+          res.status(500).json({ error: 'Failed to store resume PDF.' });
+          return;
+        }
+        const pdfUrl = `${resolvePublicOrigin(req)}/api/resumes/${saved.id}.pdf`;
+        res.status(201).json({
+          id: saved.id,
+          filename: safeName,
+          size: body.length,
+          pdfUrl,
+        });
       } catch {
         res.status(500).json({ error: 'Failed to save resume PDF.' });
-        return;
       }
-
-      const pdfUrl = `${resolvePublicOrigin(req)}/api/resumes/${id}.pdf`;
-      res.status(201).json({
-        id,
-        filename: safeName,
-        size: body.length,
-        pdfUrl,
-      });
     },
   );
 

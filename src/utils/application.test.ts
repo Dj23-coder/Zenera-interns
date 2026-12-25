@@ -11,7 +11,12 @@ import {
   sanitizePdfFilename,
   validateApplication,
   type ApplicationFields,
-} from './application';
+} from './application.ts';
+import {
+  buildWhatsAppCaption,
+  parseApplicationHeader,
+  validateCloudApiConfig,
+} from './resumeDelivery.ts';
 
 const VALID_FIELDS: ApplicationFields = {
   name: 'Steve Craft',
@@ -42,7 +47,7 @@ test('hasPdfHeader verifies real %PDF- magic bytes', () => {
 
 test('sanitizePdfFilename removes path segments and unsafe characters', () => {
   assert.equal(sanitizePdfFilename('../../../etc/passwd.pdf'), 'passwd.pdf');
-  assert.equal(sanitizePdfFilename('Steve Craft Resume (2026).PDF'), 'Steve-Craft-Resume-2026-.pdf'.replace('-.pdf', '.pdf'));
+  assert.equal(sanitizePdfFilename('Steve Craft Resume (2026).PDF'), 'Steve-Craft-Resume-2026.pdf');
   assert.equal(sanitizePdfFilename('   '), 'resume.pdf');
 });
 
@@ -100,4 +105,50 @@ test('buildWhatsAppMessage and buildWhatsAppUrl include sanitized PDF name and o
   const url = buildWhatsAppUrl(VALID_FIELDS, 'steve.pdf', pdfUrl);
   assert.equal(url.startsWith('https://wa.me/919353739983?text='), true);
   assert.equal(url.includes(encodeURIComponent(pdfUrl)), true);
+
+  assert.deepEqual(validateApplication(VALID_FIELDS), { valid: true });
+  const noResumeMsg = buildWhatsAppMessage(VALID_FIELDS);
+  assert.equal(noResumeMsg.includes('*Resume (PDF):*'), false);
+  assert.equal(noResumeMsg.includes('*Download PDF:*'), false);
+});
+
+test('parseApplicationHeader decodes valid payload and rejects malformed input', () => {
+  const encoded = encodeURIComponent(JSON.stringify(VALID_FIELDS));
+  assert.deepEqual(parseApplicationHeader(encoded), VALID_FIELDS);
+  assert.equal(parseApplicationHeader(undefined), null);
+  assert.equal(parseApplicationHeader('%not-valid'), null);
+});
+
+test('buildWhatsAppCaption truncates safely at 1024 chars and preserves overflowText', () => {
+  const short = buildWhatsAppCaption(VALID_FIELDS, 'steve.pdf');
+  assert.equal(short.overflowText, null);
+  assert.equal(short.caption.length <= 1024, true);
+
+  const long = buildWhatsAppCaption({ ...VALID_FIELDS, pitch: 'A'.repeat(1200) }, 'steve.pdf');
+  assert.equal(long.caption.length, 1024);
+  assert.equal(long.caption.endsWith('...'), true);
+  assert.equal(long.overflowText !== null && long.overflowText.length > 1024, true);
+});
+
+test('validateCloudApiConfig enforces numeric phoneNumberId and valid owner digits', () => {
+  assert.equal(validateCloudApiConfig({}), null);
+  assert.equal(
+    validateCloudApiConfig({
+      WHATSAPP_ACCESS_TOKEN: 'tok',
+      WHATSAPP_PHONE_NUMBER_ID: 'abc/../../evil',
+    }),
+    null,
+  );
+  assert.deepEqual(
+    validateCloudApiConfig({
+      WHATSAPP_ACCESS_TOKEN: 'tok',
+      WHATSAPP_PHONE_NUMBER_ID: '1234567890',
+      WHATSAPP_OWNER_NUMBER: '+91 93537 39983',
+    }),
+    {
+      accessToken: 'tok',
+      phoneNumberId: '1234567890',
+      ownerNumber: '919353739983',
+    },
+  );
 });
