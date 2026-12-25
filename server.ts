@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type Request, type Response } from 'express';
-import { hasPdfHeader, MAX_RESUME_BYTES, sanitizePdfFilename } from './src/utils/application';
+import { hasPdfHeader, MAX_RESUME_BYTES, sanitizePdfFilename } from './src/utils/application.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
